@@ -1,0 +1,199 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>ESP32 Advanced Control Hub</title>
+    <style>
+        body { font-family: Arial, sans-serif; margin: 20px; background: #f4f4f9; color: #333; }
+        .card { background: white; padding: 20px; margin-bottom: 20px; border-radius: 8px; box-shadow: 0 2px 4px rgba(0,0,0,0.1); }
+        .status-badge { display: inline-block; padding: 4px 8px; border-radius: 4px; font-weight: bold; font-size: 12px; }
+        .status-on { background: #d4edda; color: #155724; }
+        .status-off { background: #f8d7da; color: #721c24; }
+        input, select, button { padding: 10px; margin: 5px 0; width: 100%; box-sizing: border-box; }
+        button { background: #007BFF; color: white; border: none; border-radius: 4px; cursor: pointer; }
+        button:hover { background: #0056b3; }
+        button.btn-off { background: #DC3545; }
+        button.btn-off:hover { background: #A71D2A; }
+        button.btn-scan { background: #17a2b8; }
+        button.btn-scan:hover { background: #117a8b; }
+        .button-group { display: flex; gap: 10px; }
+        .button-group button { flex: 1; }
+        #progress-container { width: 100%; background: #ddd; border-radius: 4px; overflow: hidden; display: none; margin-top: 10px; }
+        #progress-bar { width: 0%; height: 20px; background: #28a745; text-align: center; color: white; line-height: 20px; font-size: 12px; }
+        ul { padding-left: 20px; max-height: 150px; overflow-y: auto; background: #f8f9fa; border: 1px solid #ddd; border-radius: 4px; }
+        li { padding: 5px 0; font-size: 14px; }
+    </style>
+</head>
+<body onload="fetchStatus()">
+
+    <h1>ESP32 Advanced Control Hub</h1>
+
+    {/* System Status Overview */}
+    <div class="card">
+        <h3>System Status</h3>
+        <p>Wi-Fi STA: <span id="wifi-status" class="status-badge status-off">OFF</span></p>
+        <p>Hotspot (AP): <span id="ap-status" class="status-badge status-off">OFF</span></p>
+        <p>Bluetooth: <span id="bt-status" class="status-badge status-off">OFF</span></p>
+        <p>Connected BT Device: <strong id="bt-connected-device">None</strong></p>
+        <button onclick="fetchStatus()">Refresh Status</button>
+    </div>
+
+    {/* Wi-Fi Control & Configuration */}
+    <div class="card">
+        <h3>Wi-Fi (Router Client) Control</h3>
+        <div class="button-group">
+            <button onclick="controlFeature('wifi', 'on')">Turn Wi-Fi ON</button>
+            <button class="btn-off" onclick="controlFeature('wifi', 'off')">Turn Wi-Fi OFF</button>
+        </div>
+        <hr>
+        <button class="btn-scan" onclick="scanWifi()">Scan Available Wi-Fi Networks</button>
+        <select id="wifi-list">
+            <option value="">-- Select Scanned Network --</option>
+        </select>
+        <input type="text" id="ssid" placeholder="Router SSID">
+        <input type="password" id="password" placeholder="Router Password">
+        <button onclick="saveWifi()">Save & Connect</button>
+    </div>
+
+    {/* Hotspot (AP) Control */}
+    <div class="card">
+        <h3>Hotspot (AP) Control</h3>
+        <div class="button-group">
+            <button onclick="controlFeature('ap', 'on')">Turn Hotspot ON</button>
+            <button class="btn-off" onclick="controlFeature('ap', 'off')">Turn Hotspot OFF</button>
+        </div>
+    </div>
+
+    {/* Bluetooth Control & Scanner */}
+    <div class="card">
+        <h3>Bluetooth Control & Scanner</h3>
+        <div class="button-group">
+            <button onclick="controlFeature('bt', 'on')">Turn Bluetooth ON</button>
+            <button class="btn-off" onclick="controlFeature('bt', 'off')">Turn Bluetooth OFF</button>
+        </div>
+        <hr>
+        <button class="btn-scan" onclick="scanBt()">Scan Nearby Bluetooth Devices</button>
+        <ul id="bt-devices-list">
+            <li>No devices scanned yet.</li>
+        </ul>
+    </div>
+
+    {/* System Actions */}
+    <div class="card">
+        <h3>System Actions</h3>
+        <button class="btn-off" onclick="controlFeature('system', 'reset')">System Hard Reset</button>
+    </div>
+
+    {/* OTA Update Card */}
+    <div class="card">
+        <h3>Firmware OTA Update</h3>
+        <input type="file" id="firmwareFile">
+        <button onclick="uploadFirmware()">Upload & Update</button>
+        <div id="progress-container">
+            <div id="progress-bar">0%</div>
+        </div>
+    </div>
+
+    <script>
+        function fetchStatus() {
+            fetch('/api/status')
+                .then(res => res.json())
+                .then(data => {
+                    updateBadge('wifi-status', data.wifi);
+                    updateBadge('ap-status', data.ap);
+                    updateBadge('bt-status', data.bt);
+                    document.getElementById('bt-connected-device').innerText = data.bt_device || "None";
+                }).catch(err => console.error("Failed to fetch status", err));
+        }
+
+        function updateBadge(id, state) {
+            const el = document.getElementById(id);
+            if (state) {
+                el.className = "status-badge status-on";
+                el.innerText = "ON";
+            } else {
+                el.className = "status-badge status-off";
+                el.innerText = "OFF";
+            }
+        }
+
+        function controlFeature(target, action) {
+            fetch(`/api/control?target=${target}&action=${action}`, { method: 'POST' })
+                .then(res => res.text())
+                .then(msg => {
+                    alert(msg);
+                    fetchStatus();
+                });
+        }
+
+        function scanWifi() {
+            const select = document.getElementById('wifi-list');
+            select.innerHTML = '<option>Scanning networks...</option>';
+            fetch('/api/scan_wifi')
+                .then(res => res.json())
+                .then(networks => {
+                    select.innerHTML = '<option value="">-- Select Scanned Network --</option>';
+                    networks.forEach(net => {
+                        let opt = document.createElement('option');
+                        opt.value = net.ssid;
+                        opt.text = `${net.ssid} (RSSI: ${net.rssi})`;
+                        select.appendChild(opt);
+                    });
+                    select.onchange = () => { document.getElementById('ssid').value = select.value; };
+                });
+        }
+
+        function scanBt() {
+            const list = document.getElementById('bt-devices-list');
+            list.innerHTML = '<li>Scanning Bluetooth devices...</li>';
+            fetch('/api/scan_bt')
+                .then(res => res.json())
+                .then(devices => {
+                    list.innerHTML = '';
+                    if(devices.length === 0) {
+                        list.innerHTML = '<li>No devices found. Ensure BT is ON.</li>';
+                        return;
+                    }
+                    devices.forEach(dev => {
+                        let li = document.createElement('li');
+                        li.innerText = `${dev.name} [${dev.addr}] (RSSI: ${dev.rssi})`;
+                        list.appendChild(li);
+                    });
+                });
+        }
+
+        function saveWifi() {
+            const data = {
+                ssid: document.getElementById('ssid').value,
+                password: document.getElementById('password').value
+            };
+            fetch('/api/wifi', { method: 'POST', body: JSON.stringify(data) })
+                .then(res => res.text()).then(msg => { alert(msg); fetchStatus(); });
+        }
+
+        function uploadFirmware() {
+            const fileInput = document.getElementById('firmwareFile');
+            if (fileInput.files.length === 0) { alert('Select a binary file first.'); return; }
+            
+            const file = fileInput.files[0];
+            const xhr = new XMLHttpRequest();
+            xhr.open('POST', '/api/update', true);
+            document.getElementById('progress-container').style.display = 'block';
+
+            xhr.upload.onprogress = function(e) {
+                if (e.lengthComputable) {
+                    const percent = Math.round((e.loaded / e.total) * 100);
+                    const bar = document.getElementById('progress-bar');
+                    bar.style.width = percent + '%';
+                    bar.innerText = percent + '%';
+                }
+            };
+            xhr.onload = function() {
+                if (xhr.status === 200) { alert('Update complete! Rebooting...'); location.reload(); }
+                else { alert('Update failed: ' + xhr.responseText); }
+            };
+            xhr.send(file);
+        }
+    </script>
+</body>
+</html>
